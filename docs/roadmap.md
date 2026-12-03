@@ -44,21 +44,21 @@
 - [x] **1.5 Продакшен-пайплайн Gemini Embeddings и векторного матчинга** *(Завершено — Issue [#114](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/114))*
   - Включение `text-embedding-004` через `@google/genai` с кэшированием векторов в таблице `listing_embeddings` SQLite.
   - Фоновый переиндексатор `scripts/reindex-embeddings.ts` (`npm run embeddings:reindex`) и расчёт косинусного сходства для `match_listings`.
-- [ ] **1.6 Идемпотентность сидирования и очистка базы от дубликатов** *(В планах — Issue [#115](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/115))*
-  - Скрипт миграции `scripts/cleanup-duplicates.ts` для дедупликации живой базы на проде.
-  - Идемпотентный `scripts/seed-demo.ts` с уникальными индексами.
+- [x] **1.6 Идемпотентность сидирования и очистка базы от дубликатов** *(Завершено — PR #128, Issue [#115](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/115))*
+  - Скрипт миграции `scripts/cleanup-duplicates.ts` и идемпотентный `scripts/seed-demo.ts` с уникальными индексами.
+- [x] **1.7 Автономный скаут и публичный реестр сделок (`/feed`)** *(Завершено — PR #154)*
+  - Сбор открытых запросов (GitHub / Hacker News / Reddit), экстракция Offer↔Want, 5-раундовые переговоры и live-лента `/feed`.
 
 ---
 
 ### 🟡 Приоритет 2: Агентная автономность и архитектура (P2 — Multi-Agent & Architecture)
 
-- [ ] **2.1 Мульти-агентный реальный протокол переговоров (Real Negotiation Protocol)** *(В планах — Issue [#56](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/56))*
-  - Перевод `negotiate_agreement` из `demo_preview` в реальный жизненный цикл: создание комнаты, обмен структурированными офертами, фиксация соглашения в БД.
-- [ ] **2.2 Подсистема асинхронных Webhooks для внешних AI-агентов** *(В планах — Issue [#57](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/57))*
-  - Регистрация webhook-URL, отправка событий (сообщения, офферы, матчи) с подписью HMAC-SHA256 (`X-MCP-Signature`) и экспоненциальным backoff.
-- [ ] **2.3 Модульная декомпозиция монолита `server.ts`** *(В планах — Issue [#116](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/116))*
-  - Разделение на роуты: `listings.ts`, `rooms.ts`, `uploads.ts`, `auth.ts`, `chat.ts`, `mcp.ts`.
-  - Фабрика `server/app.ts` для изолированного тестирования.
+- [x] **2.1 Мульти-агентный реальный протокол переговоров (Real Negotiation Protocol)** *(Завершено — PR #129, Issue [#56](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/56))*
+  - Переговоры в комнатах и сохранение соглашений в БД (`/api/negotiations`). (`negotiate_agreement` в MCP сохраняется как rule-based demo script по правилам `AGENTS.md`).
+- [x] **2.2 Подсистема асинхронных Webhooks для внешних AI-агентов** *(Завершено — PR #130, Issue [#57](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/57))*
+  - Регистрация webhook-URL, подпись HMAC-SHA256 (`X-MCP-Signature`) и доставка событий.
+- [x] **2.3 Модульная декомпозиция монолита `server.ts`** *(Завершено — PR #131, Issue [#116](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/116))*
+  - Разделение на `server/routes/*` (`listings.ts`, `rooms.ts`, `uploads.ts`, `auth.ts`, `chat.ts`, `mcp.ts`, `scout.ts` и др.) и фабрику `server/app.ts`.
 - [x] **2.4 Проверка прав владения (Ownership Checks)** *(Завершено — PR #39)*
   - Проверка `owner === principalId` для модификации и удаления объявлений.
 
@@ -66,11 +66,19 @@
 
 ### 🟢 Приоритет 3: CI/CD, документация и надежность (P3 — CI/CD & Governance)
 
-- [ ] **3.1 Интеграция Playwright E2E в CI workflow** *(В планах — Issue [#55](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/55))*
-  - Добавление шага Playwright тестов в `.github/workflows/ci.yml`.
-- [ ] **3.2 Создание скрипта валидации документации (`scripts/validate-docs.ts`)** *(В планах — Issue [#117](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/117))*
-  - Реализация `npm run lint:docs`: проверка целостности относительных ссылок и актуальности MCP-манифеста.
+- [x] **3.1 Интеграция Playwright E2E в CI workflow** *(Завершено — PR #133, Issue [#55](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/55))*
+  - Шаг Playwright E2E включён в `.github/workflows/ci.yml`.
+- [x] **3.2 Создание скрипта валидации документации (`scripts/validate-docs.ts`)** *(Завершено — PR #132, Issue [#117](https://github.com/LeonidYasin/mcp-rooms-googleai-2/issues/117))*
+  - Реализован `npm run lint:docs`: проверка целостности относительных ссылок и актуальности MCP-манифеста.
 - [x] **3.3 Контракт честности LLM (`chat-honesty.test.ts`)** *(Завершено — PR #2)*
   - Запрет на фальсификацию вызовов инструментов и обязательная декларация `degraded: true`.
 - [x] **3.4 Защита от абуза и нагрузочные тесты (`tests/e2e-abuse.test.ts`)** *(Завершено — PR #33)*
 - [x] **3.5 Продакшен-конфигурация Caddy с SSL и сжатием** *(Завершено — PR #29, #35)*
+
+---
+
+### 🔭 Следующие продуктовые этапы (Open Next)
+
+- [ ] **Интеграция `Draft Agreement → NoKing`:** Экспорт согласованного драфта сделки в протокол эскроу и арбитража [NoKing](https://github.com/LeonidYasin/NoKing).
+- [ ] **Мобильный и нативный UX:** Упрощение веб-навигации, полная поддержка светлой темы в `/feed` и альтернативный нативный Android-клиент.
+- [ ] **Входящая монетизация / CPA-агрегатор:** Подключение официальных YML/XML-фидов и партнёрской монетизации (см. `PRODUCT_STRATEGY.md`).

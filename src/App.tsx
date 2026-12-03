@@ -92,6 +92,20 @@ export const App: React.FC = () => {
   const [contextListing, setContextListing] = useState<Listing | null>(null);
   const [realPingMs, setRealPingMs] = useState<number | null>(null);
 
+  const handleSelectTab = useCallback((tab: 'catalog' | 'rooms' | 'mcp' | 'principles' | 'chat' | 'feed') => {
+    if (tab === 'rooms') {
+      setSelectedRoomId('');
+    }
+    setCurrentTab(tab);
+    setSelectedListing(null);
+    if (typeof window !== 'undefined') {
+      const targetUrl = tab === 'feed' ? '/feed' : '/';
+      if (window.location.pathname !== targetUrl && (tab === 'feed' || window.location.pathname === '/feed')) {
+        window.history.pushState(null, '', targetUrl);
+      }
+    }
+  }, []);
+
   const handleOpenRoom = useCallback((roomId: string) => {
     setSelectedRoomId(roomId);
     setSelectedListing(null);
@@ -610,19 +624,7 @@ export const App: React.FC = () => {
           setCurrentTab('catalog');
         }}
         currentTab={currentTab}
-        onChangeTab={(tab) => {
-          if (tab === 'rooms') {
-            setSelectedRoomId('');
-          }
-          setCurrentTab(tab);
-          setSelectedListing(null);
-          if (typeof window !== 'undefined') {
-            const targetUrl = tab === 'feed' ? '/feed' : '/';
-            if (window.location.pathname !== targetUrl && (tab === 'feed' || window.location.pathname === '/feed')) {
-              window.history.pushState(null, '', targetUrl);
-            }
-          }
-        }}
+        onChangeTab={handleSelectTab}
         selectedLocality={selectedLocality}
         onLocalityChange={setSelectedLocality}
         hasApiKey={Boolean(apiKey)}
@@ -1069,7 +1071,7 @@ export const App: React.FC = () => {
       />
 
       {/* Modern Sleek Footer */}
-      <footer className="border-t border-[var(--line)] bg-[var(--canvas)] py-6 mt-12 text-xs md:text-sm text-[var(--muted)]">
+      <footer className="border-t border-[var(--line)] bg-[var(--canvas)] py-6 pb-24 md:pb-6 mt-12 text-xs md:text-sm text-[var(--muted)]">
         <div className="max-w-[1120px] mx-auto px-4 md:px-8 flex flex-col sm:flex-row justify-between items-center gap-4">
           <div className="flex items-center gap-2">
             <strong className="text-[var(--ink)] font-bold">MCP Rooms</strong>
@@ -1171,6 +1173,61 @@ export const App: React.FC = () => {
           </div>
         </div>
       </footer>
+
+      {/* Mobile Bottom Navigation Bar (4 primary tabs + Publish) */}
+      <nav
+        aria-label={locale === 'en' ? 'Mobile navigation' : 'Мобильная навигация'}
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--line)] bg-[var(--canvas)]/95 backdrop-blur-md px-1 py-1.5 grid grid-cols-5 gap-1 shadow-lg"
+      >
+        <button
+          type="button"
+          onClick={() => handleSelectTab('catalog')}
+          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+            currentTab === 'catalog' ? 'text-[var(--blue)] bg-[var(--soft)]' : 'text-[var(--muted)]'
+          }`}
+        >
+          <span className="text-base leading-none mb-0.5">🏠</span>
+          <span>{locale === 'en' ? 'Catalog' : 'Каталог'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSelectTab('feed')}
+          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+            currentTab === 'feed' ? 'text-[var(--blue)] bg-[var(--soft)]' : 'text-[var(--muted)]'
+          }`}
+        >
+          <span className="text-base leading-none mb-0.5">⚡</span>
+          <span>{locale === 'en' ? 'Ledger' : 'Сделки'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsPublishModalOpen(true)}
+          className="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-black bg-[var(--blue)] text-white shadow-xs cursor-pointer"
+        >
+          <span className="text-base leading-none mb-0.5">＋</span>
+          <span>{locale === 'en' ? 'Post' : 'Подать'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSelectTab('rooms')}
+          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+            currentTab === 'rooms' ? 'text-[var(--blue)] bg-[var(--soft)]' : 'text-[var(--muted)]'
+          }`}
+        >
+          <span className="text-base leading-none mb-0.5">💬</span>
+          <span>{t('nav.rooms')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSelectTab('chat')}
+          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+            currentTab === 'chat' ? 'text-[var(--blue)] bg-[var(--soft)]' : 'text-[var(--muted)]'
+          }`}
+        >
+          <span className="text-base leading-none mb-0.5">👼</span>
+          <span>{locale === 'en' ? 'Angel' : 'Ангел'}</span>
+        </button>
+      </nav>
     </div>
   );
 };

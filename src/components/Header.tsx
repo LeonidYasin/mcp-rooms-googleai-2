@@ -105,9 +105,8 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      {/* Top Utility Coordination Bar (scrolls away naturally, not sticky, hidden in Dark Glass V2) */}
-      {currentFace !== 'dark_glass' && (
-        <div className="bg-[var(--surface)] border-b border-[var(--line)] py-1.5 px-3 sm:px-4 text-xs transition-colors">
+      {/* Top Utility Coordination Bar (scrolls away naturally; kept visible for navigation across all skins) */}
+      <div className="bg-[var(--surface)] border-b border-[var(--line)] py-1.5 px-3 sm:px-4 text-xs transition-colors">
         <div className="max-w-[1240px] mx-auto flex items-center justify-between gap-2 sm:gap-3">
           {/* Left: Location Picker + Face / Slogan Badge */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -245,7 +244,6 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
       </div>
-      )}
 
       {/* Main Slim Sticky Header */}
       <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[var(--canvas)]/90 backdrop-blur-md transition-colors shadow-2xs">
@@ -414,6 +412,46 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--muted)] border-b border-[var(--line)]">
                       {isEn ? 'Preferences' : 'Настройки'}
+                    </div>
+
+                    {/* Mobile Navigation Links (hidden in top bar on < md) */}
+                    <div className="md:hidden flex flex-col gap-1 pb-2 border-b border-[var(--line)]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeTab('catalog');
+                          setMoreMenuOpen(false);
+                        }}
+                        className={`text-left px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                          currentTab === 'catalog' ? 'bg-[var(--soft)] text-[var(--blue)]' : 'text-[var(--ink)] hover:bg-[var(--raised)]'
+                        }`}
+                      >
+                        📋 {isEn ? 'Catalog' : 'Каталог'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeTab('mcp');
+                          setMoreMenuOpen(false);
+                        }}
+                        className={`text-left px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                          currentTab === 'mcp' ? 'bg-[var(--soft)] text-[var(--blue)]' : 'text-[var(--ink)] hover:bg-[var(--raised)]'
+                        }`}
+                      >
+                        🧰 {t('nav.mcp')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeTab('principles');
+                          setMoreMenuOpen(false);
+                        }}
+                        className={`text-left px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                          currentTab === 'principles' ? 'bg-[var(--soft)] text-[var(--blue)]' : 'text-[var(--ink)] hover:bg-[var(--raised)]'
+                        }`}
+                      >
+                        ⚖️ {t('nav.principles')}
+                      </button>
                     </div>
 
                     {/* Location in More Menu */}
