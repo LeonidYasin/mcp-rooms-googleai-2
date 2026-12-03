@@ -27,7 +27,8 @@ graph TD
     end
 
     subgraph "External Ecosystem & Governance"
-        Agora["Agora Republic (agora-mcp)<br/>Арбитраж, репутация, полития"]
+        NoKing["NoKing Protocol<br/>Эскроу-сейф, автоподтверждение, арбитраж (5-9 / 17-29), DAO"]
+        Agora["Agora Republic (agora-mcp)<br/>Полития, делеберация и репутация"]
         Agents["Автономные AI-Агенты<br/>(Claude, DeepSeek, Cursor, Local LLM)"]
     end
 
@@ -40,6 +41,7 @@ graph TD
     Core_Matching --> Core_Rooms
     Core_Rooms --> Core_Protocol
 
+    Core_Protocol -->|"Draft Agreement → Escrow & Dispute"| NoKing
     Core_Rooms <--> Agora
     Core_Protocol <--> Agents
 ```
