@@ -9,7 +9,7 @@ async function main() {
   const itemsArg = args.find((a) => a.startsWith('--items='));
   const thresholdArg = args.find((a) => a.startsWith('--threshold='));
 
-  const maxItems = itemsArg ? Number(itemsArg.split('=')[1]) : 25;
+  const maxItems = itemsArg ? Number(itemsArg.split('=')[1]) : 15;
   const matchThreshold = thresholdArg ? Number(thresholdArg.split('=')[1]) : 0.70;
 
   console.log('='.repeat(70));

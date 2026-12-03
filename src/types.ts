@@ -189,6 +189,7 @@ export interface PublicDealActor {
   platform: 'github' | 'hackernews' | 'reddit' | string;
   offer: string;
   want: string;
+  rawExcerpt?: string;
 }
 
 export interface PublicDealDialogueTurn {

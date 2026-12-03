@@ -408,6 +408,12 @@ export const DealsFeed: React.FC<DealsFeedProps> = ({ onOpenRoom, onOpenMcpGuide
                       <span className="text-neutral-400 text-xs font-medium block">{isEn ? 'Seeks:' : 'Ищет:'}</span>
                       {deal.actorA.want}
                     </div>
+                    {deal.actorA.rawExcerpt && (
+                      <div className="text-xs text-neutral-400 italic pt-1 border-t border-neutral-700/40">
+                        <span className="text-neutral-500 font-medium not-italic block">{isEn ? 'Source Quote:' : 'Суть запроса:'}</span>
+                        «{deal.actorA.rawExcerpt}»
+                      </div>
+                    )}
                   </div>
 
                   {/* Side B */}
@@ -423,6 +429,12 @@ export const DealsFeed: React.FC<DealsFeedProps> = ({ onOpenRoom, onOpenMcpGuide
                       <span className="text-neutral-400 text-xs font-medium block">{isEn ? 'Seeks:' : 'Ищет:'}</span>
                       {deal.actorB.want}
                     </div>
+                    {deal.actorB.rawExcerpt && (
+                      <div className="text-xs text-neutral-400 italic pt-1 border-t border-neutral-700/40">
+                        <span className="text-neutral-500 font-medium not-italic block">{isEn ? 'Source Quote:' : 'Суть запроса:'}</span>
+                        «{deal.actorB.rawExcerpt}»
+                      </div>
+                    )}
                   </div>
                 </div>
 

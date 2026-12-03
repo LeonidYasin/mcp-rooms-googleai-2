@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
-import { initDatabase, getPublicDealsFromDb, getPublicDealByIdFromDb, getScoutProfilesFromDb } from '../server/db';
+import { initDatabase, getPublicDealsFromDb, getPublicDealByIdFromDb, getScoutProfilesFromDb, saveScoutProfileInDb } from '../server/db';
 import { extractHeuristicProfile, classifyCandidateRejection } from '../server/extractor';
 import { findScoutMatches, simulateAutonomousNegotiation, evaluateTermsCompatibility } from '../server/scout-matcher';
 import { RawScoutItem } from '../server/scout';
@@ -69,6 +69,58 @@ describe('Autonomous Scout & Public Ledger Pipeline', () => {
     expect(extracted.negotiation_constraints.budget_or_terms).toContain('Equity / Rev-share');
     expect(extracted.negotiation_constraints.deal_breakers.some((d) => d.includes('Remote'))).toBe(true);
     expect(extracted.offer.vector_text).toContain('Looking for co-founder');
+  });
+
+  it('correctly classifies open-source projects without confusing them with job seekers or adding NDA', () => {
+    const openSourceRepo: RawScoutItem = {
+      id: 'gh_os_1',
+      sourceUrl: 'https://github.com/pwrcrazietnt-debug/UniverseOS/issues/1',
+      platform: 'github',
+      authorHandle: 'pwrcrazietnt-debug',
+      title: 'Help shape UniverseOS: looking for early contributors and feedback',
+      body: 'UniverseOS is an early-stage open-source project exploring a lightweight, highly customizable, privacy-first Linux operating system. No mandatory cloud account. We need an engineer to give feedback.',
+      tags: ['help wanted', 'good first issue'],
+      createdAt: Date.now(),
+    };
+
+    const extracted = extractHeuristicProfile(openSourceRepo);
+
+    expect(extracted.isValidDealCandidate).toBe(true);
+    expect(extracted.role).toBe('contributor_project');
+    expect(extracted.compensationType).toBe('unpaid_opensource');
+    expect(extracted.negotiation_constraints.budget_or_terms).toContain('без оплаты / pro bono');
+    expect(extracted.negotiation_constraints.deal_breakers.some((d) => d.toLowerCase().includes('nda'))).toBe(false);
+    expect(extracted.rawExcerpt).toBeTruthy();
+    expect(extracted.rawExcerpt).toContain('UniverseOS');
+  });
+
+  it('classifies freelance seekers and HN hiring posts accurately without duplicate title in excerpt', () => {
+    const freelancer = extractHeuristicProfile({
+      id: 'hn_freelance_1',
+      sourceUrl: 'https://news.ycombinator.com/item?id=1001',
+      platform: 'hackernews',
+      authorHandle: 'zak_dev',
+      title: 'Seeking freelance work',
+      body: 'Seeking freelance work\nLocation: EU/USA Remote: preferred. TypeScript, MCP, Python.',
+      tags: ['hackernews', 'who-wants-to-be-hired', 'seeking-work'],
+      createdAt: Date.now(),
+    });
+    expect(freelancer.role).toBe('specialist');
+    expect(freelancer.compensationType).toBe('paid_hourly');
+    expect(freelancer.rawExcerpt.indexOf('Seeking freelance work')).toBe(freelancer.rawExcerpt.lastIndexOf('Seeking freelance work'));
+
+    const hiringCo = extractHeuristicProfile({
+      id: 'hn_hire_1',
+      sourceUrl: 'https://news.ycombinator.com/item?id=1002',
+      platform: 'hackernews',
+      authorHandle: 'scripbox_eng',
+      title: 'Scripbox | Software Engineer (Backend) | Bangalore | ONSITE | Full-time',
+      body: 'Scripbox | Software Engineer (Backend) | Bangalore | ONSITE | Full-time\nHiring backend engineers.',
+      tags: ['hackernews', 'who-is-hiring', 'job'],
+      createdAt: Date.now(),
+    });
+    expect(hiringCo.role).toBe('founder');
+    expect(hiringCo.compensationType).not.toBe('unpaid_opensource');
   });
 
   it('finds complementary asymmetric matches between Offer and Want', () => {
@@ -262,6 +314,99 @@ describe('Autonomous Scout & Public Ledger Pipeline', () => {
     expect(result.dealProtocol).toContain('Declined');
     expect(result.dealProtocol).toContain('senior_freelancer');
     expect(result.dealProtocol).toContain('volunteer_maintainer');
+  });
+
+  it('preserves role and compensation_type across SQLite round-trip and rejects unpaid vs paid', () => {
+    const unpaidItem = extractHeuristicProfile({
+      id: 'gh_rt_unpaid',
+      sourceUrl: 'https://github.com/example/open-rt/issues/99',
+      platform: 'github',
+      authorHandle: 'open_rt_owner',
+      title: 'Looking for early contributors on open-source agent tool',
+      body: 'Open-source community project seeking early contributors.',
+      tags: ['help wanted'],
+      createdAt: Date.now(),
+    });
+    saveScoutProfileInDb({
+      id: 'prof_rt_unpaid',
+      sourceUrl: 'https://github.com/example/open-rt/issues/99',
+      platform: 'github',
+      authorHandle: 'open_rt_owner',
+      title: 'Looking for early contributors on open-source agent tool',
+      rawExcerpt: unpaidItem.rawExcerpt,
+      offer: unpaidItem.offer,
+      want: unpaidItem.want,
+      negotiationConstraints: unpaidItem.negotiation_constraints,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    const loaded = getScoutProfilesFromDb().find((p) => p.id === 'prof_rt_unpaid');
+    expect(loaded).toBeTruthy();
+    expect(loaded?.negotiationConstraints.role).toBe('contributor_project');
+    expect(loaded?.negotiationConstraints.compensation_type).toBe('unpaid_opensource');
+
+    const paidActor = {
+      ...loaded!,
+      id: 'prof_rt_paid',
+      authorHandle: 'paid_rt_dev',
+      negotiationConstraints: {
+        budget_or_terms: 'Коммерческий контракт / Почасовая ставка (B2B / C2C)',
+        compensation_type: 'paid_hourly',
+        role: 'specialist',
+        deal_breakers: ['Только оплачиваемые контракты (не volunteer)'],
+      },
+    };
+    const evalRes = evaluateTermsCompatibility(loaded!, paidActor);
+    expect(evalRes.verdict).toBe('declined');
+  });
+
+  it('never matches two hiring founders who both seek technical specialists', () => {
+    const hireA = extractHeuristicProfile({
+      id: 'hn_h1',
+      sourceUrl: 'https://news.ycombinator.com/item?id=2001',
+      platform: 'hackernews',
+      authorHandle: 'company_a',
+      title: 'CompanyA | Senior Backend Engineer | Remote | Full-time',
+      body: 'Hiring backend engineers.',
+      tags: ['hackernews', 'who-is-hiring', 'job'],
+      createdAt: Date.now(),
+    });
+    const hireB = extractHeuristicProfile({
+      id: 'hn_h2',
+      sourceUrl: 'https://news.ycombinator.com/item?id=2002',
+      platform: 'hackernews',
+      authorHandle: 'company_b',
+      title: 'CompanyB | AI/ML Developer | Remote | Full-time',
+      body: 'Hiring AI/ML developers.',
+      tags: ['hackernews', 'who-is-hiring', 'job'],
+      createdAt: Date.now(),
+    });
+    const recA = {
+      id: 'p_h1',
+      sourceUrl: 'https://news.ycombinator.com/item?id=2001',
+      platform: 'hackernews',
+      authorHandle: 'company_a',
+      title: 'CompanyA | Senior Backend Engineer | Remote | Full-time',
+      offer: hireA.offer,
+      want: hireA.want,
+      negotiationConstraints: hireA.negotiation_constraints,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const recB = {
+      id: 'p_h2',
+      sourceUrl: 'https://news.ycombinator.com/item?id=2002',
+      platform: 'hackernews',
+      authorHandle: 'company_b',
+      title: 'CompanyB | AI/ML Developer | Remote | Full-time',
+      offer: hireB.offer,
+      want: hireB.want,
+      negotiationConstraints: hireB.negotiation_constraints,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    expect(findScoutMatches([recA, recB], 0.5)).toHaveLength(0);
   });
 
   it('serves deals feed via GET /api/scout/deals and supports verdict filtering', async () => {

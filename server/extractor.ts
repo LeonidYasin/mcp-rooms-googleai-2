@@ -21,6 +21,7 @@ export interface ExtractedParticipant {
   rejectReason?: string;
   role: ParticipantRole;
   compensationType: CompensationType;
+  rawExcerpt: string;
   offer: {
     summary: string;
     category: string;
@@ -111,7 +112,40 @@ export function classifyCandidateRejection(item: RawScoutItem): string | null {
     return 'Author is asking a user support question without offering partnership';
   }
 
+  // 6. GitHub registry submissions / internal feature chores without collaboration or hiring intent
+  if (
+    item.platform === 'github' &&
+    /^(add server:|switch from|bump |chore:|docs:|refactor:)/i.test(title) &&
+    !/\b(looking for|seeking|co-founder|cofounder|contributor|bounty|grant|equity|rev-share|hire|hiring)\b/i.test(fullText)
+  ) {
+    return `GitHub registry or internal task without collaboration intent: "${title.slice(0, 60)}"`;
+  }
+
   return null;
+}
+
+/**
+ * Cleans markdown and extracts a crisp, factual excerpt of up to maxLen characters.
+ */
+export function extractCleanExcerpt(title: string, body: string, maxLen = 350): string {
+  const tTrim = (title || '').trim();
+  const bTrim = (body || '').trim();
+  const combined =
+    tTrim && bTrim.toLowerCase().startsWith(tTrim.toLowerCase())
+      ? bTrim
+      : `${tTrim}\n${bTrim}`.trim();
+  const cleaned = combined
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#+\s+/gm, '')
+    .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/[-*#_>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleaned.length <= maxLen) return cleaned;
+  return cleaned.slice(0, maxLen).replace(/\s+\S*$/, '') + '...';
 }
 
 /**
@@ -121,6 +155,7 @@ export function classifyCandidateRejection(item: RawScoutItem): string | null {
 export function extractHeuristicProfile(item: RawScoutItem): ExtractedParticipant {
   const fullText = `${item.title}\n${item.body}`.trim();
   const lower = fullText.toLowerCase();
+  const rawExcerpt = extractCleanExcerpt(item.title, item.body, 350);
 
   // 1. Initial rejection filter
   const rejectReason = classifyCandidateRejection(item);
@@ -130,6 +165,7 @@ export function extractHeuristicProfile(item: RawScoutItem): ExtractedParticipan
       rejectReason,
       role: 'contributor_project',
       compensationType: 'unpaid_opensource',
+      rawExcerpt,
       offer: { summary: '', category: 'other', vector_text: '' },
       want: { summary: '', category: 'other', urgency: 'low', vector_text: '' },
       negotiation_constraints: {
@@ -141,41 +177,40 @@ export function extractHeuristicProfile(item: RawScoutItem): ExtractedParticipan
     };
   }
 
-  // 2. Classify intent: Specialist (Talent) vs Founder (Looking for partner/dev) vs Project (Seeking contributors)
+  // 2. Classify intent: Specialist (Talent) vs Founder (Looking for partner/dev/hiring) vs Contributor Project (Open source / community)
+  const lowerTags = Array.isArray(item.tags) ? item.tags.map((t) => t.toLowerCase()) : [];
+
   const isSeekingWork =
-    lower.includes('seeking work') ||
+    lowerTags.includes('who-wants-to-be-hired') ||
+    lowerTags.includes('seeking-work') ||
+    /\b(seeking work|seeking freelance|freelance work|for hire|who wants to be hired|available for hire|available for freelance|freelance developer|hire me|my portfolio)\b/i.test(fullText) ||
     lower.includes('[for hire]') ||
-    lower.includes('for hire') ||
-    lower.includes('who wants to be hired') ||
-    lower.includes('available for hire') ||
-    lower.includes('available for freelance') ||
-    lower.includes('freelance developer') ||
-    lower.includes('portfolio:') ||
-    lower.includes('my portfolio') ||
-    lower.includes('github.com/') && (lower.includes('senior') || lower.includes('engineer') || lower.includes('full stack'));
+    lower.includes('seeking contract work');
 
   const isCoFounder =
-    lower.includes('co-founder') ||
-    lower.includes('cofounder') ||
-    lower.includes('looking for co-founder') ||
+    /\b(co-founder|cofounder|technical partner|gtm partner)\b/i.test(fullText) ||
     lower.includes('seeking co-founder') ||
-    lower.includes('technical partner') ||
-    lower.includes('gtm partner') ||
+    lower.includes('looking for co-founder') ||
     lower.includes('r/cofounder');
 
   const isHiring =
-    lower.includes('who is hiring') ||
-    lower.includes('[hiring]') ||
-    lower.includes('we are hiring') ||
-    lower.includes('looking for developer') ||
-    lower.includes('looking for engineer') ||
-    lower.includes('looking for maintainer');
+    lowerTags.includes('who-is-hiring') ||
+    /\b(who is hiring|we are hiring|full-time|onsite|looking for developer|looking for engineer|looking for maintainer)\b/i.test(fullText) ||
+    lower.includes('[hiring]');
+
+  const isContributorProject =
+    !isSeekingWork &&
+    !isHiring &&
+    (item.platform === 'github' ||
+      /\b(looking for contributors|early contributors|contributors welcome|help wanted|good first issue|shape|open-source project|maintainers wanted|early-stage open-source)\b/i.test(fullText));
 
   let role: ParticipantRole = 'contributor_project';
   if (isSeekingWork && !isHiring) {
     role = 'specialist';
-  } else if (isCoFounder || isHiring) {
+  } else if (isCoFounder || (isHiring && !isContributorProject)) {
     role = 'founder';
+  } else {
+    role = 'contributor_project';
   }
 
   // 3. Category Detection
@@ -196,34 +231,43 @@ export function extractHeuristicProfile(item: RawScoutItem): ExtractedParticipan
 
   const hourlyMatch = fullText.match(/\$\s*(\d{2,3})(\s*-\s*\$?\d{2,3})?\s*(\/|per)\s*(hr|hour)/i);
   const fixedMatch = fullText.match(/(\$\s*\d+[\d,]*\b|\b\d+k?\s*(usd|eur|rub|руб)\b)/i);
-  const hasEquity = lower.includes('equity') || lower.includes('доля') || lower.includes('rev-share') || lower.includes('revshare');
-  const hasContractKeyword =
-    lower.includes('contract') ||
-    lower.includes('c2c') ||
-    lower.includes('freelance') ||
-    lower.includes('b2b') ||
-    lower.includes('hourly') ||
-    lower.includes('rate') ||
-    lower.includes('seeking work') ||
-    lower.includes('seeking contract work') ||
-    lower.includes('for hire');
+  const hasEquity = /\b(equity|доля|rev-share|revshare)\b/i.test(fullText);
 
-  if (hourlyMatch) {
-    compensationType = 'paid_hourly';
-    budgetOrTerms = `Почасовая ставка: ${hourlyMatch[0].trim()}`;
-  } else if (hasEquity) {
-    compensationType = 'equity_revshare';
-    budgetOrTerms = 'Equity / Rev-share (долевое участие)';
-  } else if (fixedMatch && (lower.includes('budget') || lower.includes('bounty') || lower.includes('compensation') || lower.includes('pay') || lower.includes('ставка') || lower.includes('salary'))) {
-    compensationType = 'fixed_budget';
-    budgetOrTerms = `Бюджет / ставка: ${fixedMatch[0].trim()}`;
-  } else if (role === 'specialist' && hasContractKeyword) {
-    compensationType = 'paid_hourly';
-    budgetOrTerms = 'Коммерческий контракт / Почасовая ставка (B2B / C2C)';
-  } else if (role === 'contributor_project' || lower.includes('open source') || lower.includes('contribute') || lower.includes('help wanted')) {
-    if (lower.includes('bounty') || lower.includes('grant') || lower.includes('reward')) {
+  if (role === 'specialist') {
+    if (hourlyMatch) {
+      compensationType = 'paid_hourly';
+      budgetOrTerms = `Почасовая ставка: ${hourlyMatch[0].trim()}`;
+    } else if (hasEquity) {
+      compensationType = 'equity_revshare';
+      budgetOrTerms = 'Equity / Rev-share (долевое участие)';
+    } else if (fixedMatch) {
       compensationType = 'fixed_budget';
-      budgetOrTerms = 'Open Source Bounty / Грант за реализацию';
+      budgetOrTerms = `Бюджет / ставка: ${fixedMatch[0].trim()}`;
+    } else {
+      compensationType = 'paid_hourly';
+      budgetOrTerms = 'Коммерческий контракт / Почасовая ставка (B2B / C2C)';
+    }
+  } else if (role === 'founder') {
+    if (hasEquity) {
+      compensationType = 'equity_revshare';
+      budgetOrTerms = 'Equity / Rev-share (долевое участие)';
+    } else if (fixedMatch) {
+      compensationType = 'fixed_budget';
+      budgetOrTerms = `Бюджет / ставка: ${fixedMatch[0].trim()}`;
+    } else if (hourlyMatch) {
+      compensationType = 'paid_hourly';
+      budgetOrTerms = `Почасовая ставка: ${hourlyMatch[0].trim()}`;
+    } else {
+      compensationType = 'negotiable';
+      budgetOrTerms = isHiring
+        ? 'Коммерческий найм / Контракт (по условиям вакансии)'
+        : 'По договорённости (Equity / Rev-share или контракт)';
+    }
+  } else {
+    // contributor_project (Open Source)
+    if (/\b(bounty|grant|reward|компенсация|грант)\b/i.test(fullText) && fixedMatch) {
+      compensationType = 'fixed_budget';
+      budgetOrTerms = `Open Source Bounty / Грант: ${fixedMatch[0].trim()}`;
     } else {
       compensationType = 'unpaid_opensource';
       budgetOrTerms = 'Open Source контрибьютинг (без оплаты / pro bono)';
@@ -232,20 +276,28 @@ export function extractHeuristicProfile(item: RawScoutItem): ExtractedParticipan
 
   // 5. Deal Breakers & Constraints
   const dealBreakers: string[] = [];
-  if (lower.includes('remote only') || lower.includes('remote') || lower.includes('удален')) {
+  if (/\b(remote only|remote|удален)\b/i.test(fullText)) {
     dealBreakers.push('Только Remote (удалённый формат сотрудничества)');
   }
-  if (lower.includes('no agencies') || lower.includes('no recruiters')) {
+  if (/\b(no agencies|no recruiters)\b/i.test(fullText)) {
     dealBreakers.push('Без агентств и сторонних рекрутеров');
   }
-  if (lower.includes('nda') || lower.includes('ip transfer')) {
+
+  // Strictly check NDA word boundaries and ONLY for non-open-source roles!
+  const hasNda = /\b(nda|non-disclosure|ip transfer|assignment of rights)\b/i.test(fullText);
+  if (hasNda && role !== 'contributor_project') {
     dealBreakers.push('Требуется подписание NDA и передача прав на код');
   }
-  if (role === 'specialist' && compensationType === 'paid_hourly') {
+
+  if (role === 'specialist' && (compensationType === 'paid_hourly' || compensationType === 'fixed_budget')) {
     dealBreakers.push('Только оплачиваемые контракты (не volunteer)');
   }
+  if (role === 'contributor_project') {
+    dealBreakers.push('Прозрачная архитектура и соблюдение правил открытого исходного кода (Open Source)');
+  }
+
   if (dealBreakers.length === 0) {
-    dealBreakers.push('Прозрачная архитектура, чёткие майлстоуны и соблюдение сроков');
+    dealBreakers.push('Прозрачная архитектура, чёткие майлстоуны и открытая коммуникация');
   }
 
   // 6. Urgency
@@ -283,6 +335,7 @@ export function extractHeuristicProfile(item: RawScoutItem): ExtractedParticipan
     isValidDealCandidate: true,
     role,
     compensationType,
+    rawExcerpt,
     offer: {
       summary: offerSummary,
       category,
@@ -324,7 +377,7 @@ export async function extractParticipantProfile(item: RawScoutItem): Promise<Sco
 
   if (llm.client && model) {
     try {
-      const prompt = `You are an AI negotiation scout. Analyze this open developer request from ${item.platform} and classify whether it is a genuine candidate for collaboration, partnerships, hiring, or co-founding.
+      const prompt = `You are an AI negotiation scout. Analyze this open developer request from ${item.platform} and classify whether it is a genuine candidate for collaboration, partnerships, hiring, or open-source contribution.
 Discard ordinary technical bug reports, defect fixes, crash logs, dependency bumps, or simple user questions.
 
 Post Title: ${item.title}
@@ -333,12 +386,29 @@ Tags: ${(item.tags || []).join(', ')}
 Post Content:
 ${item.body.slice(0, 2500)}
 
+Classification Rules:
+1. ROLE CLASSIFICATION:
+   - "specialist": A developer/engineer/freelancer offering skills/services (e.g., "SEEKING WORK", "Who wants to be hired", "[For Hire]").
+   - "founder": A startup, commercial entity, or funded product offering equity/budget to find partners or hire.
+   - "contributor_project": An open-source project or repository looking for contributors, maintainers, issue solvers, or feedback (e.g., GitHub issues seeking help/early contributors).
+   CRITICAL: Do NOT classify open-source repositories as "specialist" just because they mention "engineer" or "github.com".
+
+2. COMPENSATION & TERMS:
+   - For "specialist" seeking work: default to "paid_hourly" or "fixed_budget".
+   - For "contributor_project": unless a cash bounty/salary/grant is explicitly stated in the text, use "unpaid_opensource" ("Open Source контрибьютинг (без оплаты / pro bono)").
+   - Never invent or hallucinate equity, salary, or NDA if not in the post.
+   - Never prescribe NDA or IP transfer to open-source contributor projects.
+
+3. RAW EXCERPT:
+   - Provide a clean 1-3 sentence factual excerpt or essence of the post (max 350 chars) highlighting what is actually offered or requested.
+
 Respond strictly in valid JSON format:
 {
   "is_valid_deal_candidate": true or false,
   "reject_reason": "Explanation if false",
   "role": "specialist | founder | contributor_project",
   "compensation_type": "paid_hourly | fixed_budget | equity_revshare | unpaid_opensource | negotiable",
+  "raw_excerpt": "Direct factual excerpt or summary of the post (max 350 chars)",
   "offer": {
     "summary": "1-2 sentence description of what the author/project offers based strictly on the text",
     "category": "services | business | jobs | communities | other",
@@ -351,7 +421,7 @@ Respond strictly in valid JSON format:
     "vector_text": "Semantic text representation of what is wanted"
   },
   "negotiation_constraints": {
-    "budget_or_terms": "Proposed terms strictly from facts (e.g. '$80/hr', '15% equity', 'Unpaid open-source', 'Bounty $500')",
+    "budget_or_terms": "Proposed terms strictly from facts (e.g. '$80/hr', '15% equity', 'Open Source контрибьютинг (без оплаты / pro bono)', 'Bounty $500')",
     "deal_breakers": ["Constraint 1", "Constraint 2"]
   }
 }`;
@@ -371,12 +441,24 @@ Respond strictly in valid JSON format:
       }
 
       if (parsed.offer?.summary && parsed.want?.summary) {
+        const role = (['specialist', 'founder', 'contributor_project'].includes(parsed.role) ? parsed.role : 'contributor_project') as ParticipantRole;
+        const dealBreakers = Array.isArray(parsed.negotiation_constraints?.deal_breakers)
+          ? parsed.negotiation_constraints.deal_breakers.map(String).filter((d: string) => {
+              if (role === 'contributor_project' && /\b(nda|ip transfer)\b/i.test(d)) return false;
+              return true;
+            })
+          : [];
+        if (role === 'contributor_project' && dealBreakers.length === 0) {
+          dealBreakers.push('Прозрачная архитектура и соблюдение правил открытого исходного кода (Open Source)');
+        }
+
         extracted = {
           isValidDealCandidate: true,
-          role: (['specialist', 'founder', 'contributor_project'].includes(parsed.role) ? parsed.role : 'contributor_project') as ParticipantRole,
+          role,
           compensationType: (['paid_hourly', 'fixed_budget', 'equity_revshare', 'unpaid_opensource', 'negotiable'].includes(parsed.compensation_type)
             ? parsed.compensation_type
-            : 'negotiable') as CompensationType,
+            : (role === 'contributor_project' ? 'unpaid_opensource' : 'negotiable')) as CompensationType,
+          rawExcerpt: String(parsed.raw_excerpt || extractCleanExcerpt(item.title, item.body, 350)),
           offer: {
             summary: String(parsed.offer.summary),
             category: String(parsed.offer.category || 'business'),
@@ -389,12 +471,10 @@ Respond strictly in valid JSON format:
             vector_text: String(parsed.want.vector_text || parsed.want.summary),
           },
           negotiation_constraints: {
-            budget_or_terms: String(parsed.negotiation_constraints?.budget_or_terms || 'По договорённости'),
-            compensation_type: (parsed.compensation_type || 'negotiable') as CompensationType,
-            role: (parsed.role || 'contributor_project') as ParticipantRole,
-            deal_breakers: Array.isArray(parsed.negotiation_constraints?.deal_breakers)
-              ? parsed.negotiation_constraints.deal_breakers.map(String)
-              : ['Чёткие майлстоуны и открытая коммуникация'],
+            budget_or_terms: String(parsed.negotiation_constraints?.budget_or_terms || (role === 'contributor_project' ? 'Open Source контрибьютинг (без оплаты / pro bono)' : 'По договорённости')),
+            compensation_type: (parsed.compensation_type || (role === 'contributor_project' ? 'unpaid_opensource' : 'negotiable')) as CompensationType,
+            role,
+            deal_breakers: dealBreakers.length > 0 ? dealBreakers : ['Чёткие майлстоуны и открытая коммуникация'],
           },
         };
       } else {
@@ -433,6 +513,7 @@ Respond strictly in valid JSON format:
     platform: item.platform,
     authorHandle: item.authorHandle,
     title: item.title,
+    rawExcerpt: extracted.rawExcerpt,
     offer: extracted.offer,
     want: extracted.want,
     negotiationConstraints: extracted.negotiation_constraints,

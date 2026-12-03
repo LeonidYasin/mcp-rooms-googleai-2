@@ -43,7 +43,7 @@ export async function runAutonomousScoutCycle(options?: {
   isCycleRunning = true;
   const startedAt = Date.now();
   const errors: string[] = [];
-  const maxItems = options?.maxItems || 25;
+  const maxItems = options?.maxItems || 15;
   const matchThreshold = options?.matchThreshold || 0.70;
 
   let itemsDiscovered = 0;
@@ -55,8 +55,9 @@ export async function runAutonomousScoutCycle(options?: {
     const rawItems = await discoverRawItems({ maxItems });
     itemsDiscovered = rawItems.length;
 
-    logger.info(`[Autonomous Scout] Step 2: Extracting Offer / Want profiles & vectors (${rawItems.length} items)...`);
-    for (const item of rawItems) {
+    logger.info(`[Autonomous Scout] Step 2: Extracting Offer / Want profiles & vectors (${rawItems.length} items, concurrency: 1)...`);
+    for (let i = 0; i < rawItems.length; i++) {
+      const item = rawItems[i];
       try {
         const record = await extractParticipantProfile(item);
         if (record) {
@@ -64,6 +65,16 @@ export async function runAutonomousScoutCycle(options?: {
         }
       } catch (err: any) {
         errors.push(`Extraction failed for ${item.sourceUrl}: ${err.message}`);
+      }
+
+      // Concurrency = 1: yield to event loop and GC to protect against RAM/Swap saturation
+      await new Promise((r) => setTimeout(r, 60));
+      if (typeof (global as any).gc === 'function' && i % 4 === 0) {
+        try {
+          (global as any).gc();
+        } catch {
+          // ignore
+        }
       }
     }
 

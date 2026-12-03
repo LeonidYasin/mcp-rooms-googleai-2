@@ -219,6 +219,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
       platform TEXT NOT NULL,
       author_handle TEXT NOT NULL,
       title TEXT NOT NULL,
+      raw_excerpt TEXT,
       offer_summary TEXT NOT NULL,
       offer_category TEXT NOT NULL,
       offer_vector_text TEXT NOT NULL,
@@ -313,6 +314,17 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     }
     db.exec(`CREATE INDEX IF NOT EXISTS idx_rooms_visibility ON rooms(visibility);`);
     db.exec(`CREATE INDEX IF NOT EXISTS idx_rooms_category ON rooms(category);`);
+  } catch {
+    // Column already exists or table freshly initialized
+  }
+
+  // Safe migration for scout_profiles table (raw_excerpt)
+  try {
+    const scoutCols = db.prepare(`PRAGMA table_info(scout_profiles)`).all() as any[];
+    const scoutColNames = scoutCols.map((c) => c.name);
+    if (!scoutColNames.includes('raw_excerpt')) {
+      db.exec(`ALTER TABLE scout_profiles ADD COLUMN raw_excerpt TEXT;`);
+    }
   } catch {
     // Column already exists or table freshly initialized
   }
@@ -2295,6 +2307,7 @@ export interface ScoutProfileRecord {
   platform: 'github' | 'hackernews' | 'reddit' | string;
   authorHandle: string;
   title: string;
+  rawExcerpt?: string;
   offer: {
     summary: string;
     category: string;
@@ -2308,6 +2321,8 @@ export interface ScoutProfileRecord {
   };
   negotiationConstraints: {
     budget_or_terms?: string;
+    compensation_type?: string;
+    role?: string;
     deal_breakers?: string[];
   };
   offerEmbedding?: number[];
@@ -2328,6 +2343,7 @@ export interface PublicDealRecord {
     platform: string;
     offer: string;
     want: string;
+    rawExcerpt?: string;
   };
   actorB: {
     id: string;
@@ -2336,6 +2352,7 @@ export interface PublicDealRecord {
     platform: string;
     offer: string;
     want: string;
+    rawExcerpt?: string;
   };
   exchangeSummary: string;
   compatibilityScore: number;
@@ -2366,14 +2383,14 @@ export function saveScoutProfileInDb(profile: ScoutProfileRecord): void {
 
   db.prepare(`
     INSERT INTO scout_profiles (
-      id, source_url, platform, author_handle, title,
+      id, source_url, platform, author_handle, title, raw_excerpt,
       offer_summary, offer_category, offer_vector_text,
       want_summary, want_category, want_urgency, want_vector_text,
       budget_or_terms, deal_breakers, negotiation_constraints_json,
       offer_embedding_json, want_embedding_json, raw_content,
       matched, created_at, updated_at
     ) VALUES (
-      ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
       ?, ?, ?,
       ?, ?, ?, ?,
       ?, ?, ?,
@@ -2381,6 +2398,7 @@ export function saveScoutProfileInDb(profile: ScoutProfileRecord): void {
       ?, ?, ?
     )
     ON CONFLICT(source_url) DO UPDATE SET
+      raw_excerpt = excluded.raw_excerpt,
       offer_summary = excluded.offer_summary,
       offer_category = excluded.offer_category,
       offer_vector_text = excluded.offer_vector_text,
@@ -2401,6 +2419,7 @@ export function saveScoutProfileInDb(profile: ScoutProfileRecord): void {
     profile.platform,
     profile.authorHandle,
     profile.title,
+    profile.rawExcerpt || (profile.rawContent ? profile.rawContent.slice(0, 350).trim() : null),
     profile.offer.summary,
     profile.offer.category,
     profile.offer.vector_text,
@@ -2459,6 +2478,7 @@ function mapScoutRow(row: any): ScoutProfileRecord {
     platform: row.platform,
     authorHandle: row.author_handle,
     title: row.title,
+    rawExcerpt: row.raw_excerpt || (row.raw_content ? row.raw_content.slice(0, 350).trim() : undefined),
     offer: {
       summary: row.offer_summary,
       category: row.offer_category,
@@ -2472,6 +2492,8 @@ function mapScoutRow(row: any): ScoutProfileRecord {
     },
     negotiationConstraints: {
       budget_or_terms: row.budget_or_terms || constraints.budget_or_terms,
+      compensation_type: constraints.compensation_type,
+      role: constraints.role,
       deal_breakers: dealBreakers.length > 0 ? dealBreakers : constraints.deal_breakers,
     },
     offerEmbedding: offerEmb,

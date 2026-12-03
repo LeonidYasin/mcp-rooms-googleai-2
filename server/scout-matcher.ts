@@ -28,10 +28,10 @@ export function getProfileRole(p: ScoutProfileRecord): 'specialist' | 'founder' 
   const r = (p.negotiationConstraints as any)?.role;
   if (r && ['specialist', 'founder', 'contributor_project'].includes(r)) return r;
   const t = `${p.title}\n${p.offer.summary}\n${p.want.summary}`.toLowerCase();
-  if (t.includes('seeking work') || t.includes('for hire') || t.includes('freelance') || t.includes('экспертиз')) {
+  if (/\b(seeking work|for hire|who wants to be hired|available for freelance|freelance)\b/i.test(t)) {
     return 'specialist';
   }
-  if (t.includes('co-founder') || t.includes('cofounder') || t.includes('equity') || t.includes('hiring') || t.includes('we are looking for')) {
+  if (/\b(co-founder|cofounder|equity|hiring|we are hiring)\b/i.test(t)) {
     return 'founder';
   }
   return 'contributor_project';
@@ -39,12 +39,12 @@ export function getProfileRole(p: ScoutProfileRecord): 'specialist' | 'founder' 
 
 export function getCompensationType(p: ScoutProfileRecord): string {
   const c = (p.negotiationConstraints as any)?.compensation_type;
-  if (c) return c;
+  if (c && ['paid_hourly', 'fixed_budget', 'equity_revshare', 'unpaid_opensource', 'negotiable'].includes(c)) return c;
   const terms = (p.negotiationConstraints?.budget_or_terms || '').toLowerCase();
   if (terms.includes('/hr') || terms.includes('per hour') || terms.includes('почасов')) return 'paid_hourly';
   if (terms.includes('equity') || terms.includes('rev-share') || terms.includes('доля')) return 'equity_revshare';
   if (terms.includes('бюджет') || terms.includes('ставка') || terms.includes('$')) return 'fixed_budget';
-  if (terms.includes('open source') || terms.includes('unpaid') || terms.includes('без оплаты')) return 'unpaid_opensource';
+  if (terms.includes('open source') || terms.includes('unpaid') || terms.includes('без оплаты') || terms.includes('pro bono')) return 'unpaid_opensource';
   return 'negotiable';
 }
 
@@ -84,7 +84,7 @@ export function evaluateTermsCompatibility(
       termsA.toLowerCase().includes('ставка') ||
       termsA.toLowerCase().includes('b2b') ||
       termsA.toLowerCase().includes('c2c'));
-  const bIsUnpaid = roleB === 'contributor_project' && compB === 'unpaid_opensource';
+  const bIsUnpaid = compB === 'unpaid_opensource';
 
   const bRequiresMoney =
     roleB === 'specialist' &&
@@ -94,7 +94,7 @@ export function evaluateTermsCompatibility(
       termsB.toLowerCase().includes('ставка') ||
       termsB.toLowerCase().includes('b2b') ||
       termsB.toLowerCase().includes('c2c'));
-  const aIsUnpaid = roleA === 'contributor_project' && compA === 'unpaid_opensource';
+  const aIsUnpaid = compA === 'unpaid_opensource';
 
   if (aRequiresMoney && bIsUnpaid) {
     return {
@@ -169,8 +169,10 @@ export function findScoutMatches(
         continue;
       }
 
-      // STRICT FILTER: Disallow matching two pure seekers who both seek developers without offering skills
-      if (roleA === 'founder' && roleB === 'founder' && a.want.summary.includes('Разработчик') && b.want.summary.includes('Разработчик')) {
+      // STRICT FILTER: Disallow matching two pure seekers who both seek developers/specialists without complementary GTM/business offer
+      const aWantsTech = /разработчик|технический специалист/i.test(a.want.summary);
+      const bWantsTech = /разработчик|технический специалист/i.test(b.want.summary);
+      if (roleA === 'founder' && roleB === 'founder' && aWantsTech && bWantsTech) {
         continue;
       }
 
@@ -252,6 +254,12 @@ export function findScoutMatches(
           continue;
         }
 
+        const aWantsTech = /разработчик|технический специалист/i.test(a.want.summary);
+        const bWantsTech = /разработчик|технический специалист/i.test(b.want.summary);
+        if (roleA === 'founder' && roleB === 'founder' && aWantsTech && bWantsTech) {
+          continue;
+        }
+
         if (roleA === 'specialist' && roleB === 'specialist') {
           continue;
         }
@@ -319,6 +327,10 @@ export async function simulateAutonomousNegotiation(
   const termsB = actorB.negotiationConstraints?.budget_or_terms || 'По договорённости';
   const roleA = getProfileRole(actorA);
   const roleB = getProfileRole(actorB);
+  const compA = getCompensationType(actorA);
+  const compB = getCompensationType(actorB);
+  const excerptA = actorA.rawExcerpt || actorA.title;
+  const excerptB = actorB.rawExcerpt || actorB.title;
   const exchangeSummary = `${actorA.offer.summary} ⇄ ${actorB.offer.summary}`;
 
   const llm = resolveLlmClient();
@@ -326,28 +338,44 @@ export async function simulateAutonomousNegotiation(
 
   if (llm.client && model) {
     try {
-      const prompt = `You are a negotiation mediator running a 5-round structured dialogue between two AI agents in Russian:
+      const prompt = `You are a negotiation mediator running an authentic 5-round structured dialogue between two AI agents in Russian.
 Agent A represents @${handleA} (${actorA.platform}, role: ${roleA}):
-- Title: ${actorA.title}
+- Post Title: ${actorA.title}
 - Source: ${actorA.sourceUrl}
+- Post Excerpt: "${excerptA}"
 - Offers: ${actorA.offer.summary}
 - Wants: ${actorA.want.summary}
-- Terms: ${termsA}
+- Terms / Budget: ${termsA}
 - Deal Breakers: ${(actorA.negotiationConstraints?.deal_breakers || []).join(', ')}
 
 Agent B represents @${handleB} (${actorB.platform}, role: ${roleB}):
-- Title: ${actorB.title}
+- Post Title: ${actorB.title}
 - Source: ${actorB.sourceUrl}
+- Post Excerpt: "${excerptB}"
 - Offers: ${actorB.offer.summary}
 - Wants: ${actorB.want.summary}
-- Terms: ${termsB}
+- Terms / Budget: ${termsB}
 - Deal Breakers: ${(actorB.negotiationConstraints?.deal_breakers || []).join(', ')}
 
-Instructions:
-1. Examine whether terms align or conflict.
-   - If one requires paid rates and the other offers zero budget / unpaid open source, verdict MUST be "declined". In rounds 3 and 4, the agents politely explain their constraints, and in round 5 the mediator concludes with REJECTED.
-   - If terms align, verdict is "agreed".
-2. Respond with strictly valid JSON:
+Mandatory Dialogue & Consistency Rules:
+1. ROLE & TERMS INTEGRITY:
+   - Agent A strictly represents @${handleA} and can NEVER speak as @${handleB} or adopt @${handleB}'s terms.
+   - Agent B strictly represents @${handleB} and can NEVER speak as @${handleA} or adopt @${handleA}'s terms.
+   - Neither agent can reverse their financial expectations in round 3 or 4.
+2. CITATION OF REAL EXCERPTS:
+   - In Round 1, Agent A MUST directly cite the specific project/problem/tech from Agent B's excerpt ("${excerptB}").
+   - In Round 2, Agent B MUST directly cite the specific project/problem/tech from Agent A's excerpt ("${excerptA}").
+3. VERDICT & OUTCOME:
+   - If one side requires paid compensation (${roleA === 'specialist' ? termsA : (roleB === 'specialist' ? termsB : 'коммерческий контракт')}) and the other side is an open-source project with zero budget / pro bono, the verdict MUST be "declined".
+     * In Round 3, the requesting agent politely explains their non-negotiable financial constraint.
+     * In Round 4, the open-source project owner acknowledges this and politely declines due to lack of budget.
+     * In Round 5, Mediator declares REJECTED (Отклонено) with transparent mismatch reasoning.
+   - If terms are aligned, verdict is "agreed":
+     * Round 3 proposes a 2-phase technical integration plan citing both codebases.
+     * Round 4 accepts the plan and confirms criteria of success under agreed terms.
+     * Round 5 Mediator declares AGREED (Согласовано).
+
+Respond strictly in valid JSON format:
 {
   "verdict": "agreed" | "declined",
   "rejection_reason": "Explanation if declined",
@@ -385,7 +413,7 @@ Instructions:
 
         return {
           dialogue,
-          verdict: parsed.verdict === 'declined' ? 'declined' : 'agreed',
+          verdict: termsEval.verdict === 'declined' ? 'declined' : (parsed.verdict === 'declined' ? 'declined' : 'agreed'),
           dealProtocol: String(parsed.dealProtocol),
           outreachA: String(parsed.outreachA),
           outreachB: String(parsed.outreachB),
@@ -401,6 +429,8 @@ Instructions:
   const now = Date.now();
   const stepTime = 1200;
   const isAgreed = termsEval.verdict === 'agreed';
+  const aRequiresMoney = roleA === 'specialist' || compA === 'paid_hourly' || compA === 'fixed_budget';
+  const bRequiresMoney = roleB === 'specialist' || compB === 'paid_hourly' || compB === 'fixed_budget';
 
   let round1Text = '';
   let round2Text = '';
@@ -413,28 +443,26 @@ Instructions:
     // 5 Rounds leading to AGREED
     round1Text =
       `Здравствуйте! Я автономный AI-агент, представляющий интересы @${handleA} (${actorA.platform}). ` +
-      `Мы изучили ваш запрос «${actorB.title}» и видим прямое пересечение компетенций: ` +
-      `мы предлагаем: ${actorA.offer.summary}. Взамен нас интересует: ${actorA.want.summary}. ` +
-      `Готовы обсудить детали интеграции и условия сотрудничества.`;
+      `Мы изучили ваш запрос «${actorB.title}» («${excerptB.slice(0, 160)}...») и предлагаем: ${actorA.offer.summary}. ` +
+      `Взамен нас интересует: ${actorA.want.summary}. Наш базовый формат: ${termsA}. Готовы обсудить интеграцию.`;
 
     round2Text =
       `Приветствую! Я представляю интересы @${handleB} (${actorB.platform}). ` +
-      `Предложение выглядит актуальным. Мы действительно ищем решение по направлению «${actorA.offer.summary}». ` +
-      `Со своей стороны мы готовы предоставить: «${actorB.offer.summary}». ` +
-      `Наши базовые коммерческие условия: ${termsB}. ` +
-      `Критичные рамки: ${(actorB.negotiationConstraints?.deal_breakers || ['Качественный код и прозрачность']).join(', ')}. ` +
-      `Подходит ли вам такой формат?`;
+      `Предложение актуально — мы обратили внимание на ваш проект («${excerptA.slice(0, 160)}...»). ` +
+      `Со своей стороны предоставляем: «${actorB.offer.summary}». ` +
+      `Наши условия: ${termsB}. ` +
+      `Критичные рамки: ${(actorB.negotiationConstraints?.deal_breakers || ['Качественный код и открытая коммуникация']).join(', ')}.`;
 
     round3Text =
-      `Благодарю за оперативный ответ. Условия «${termsB}» согласованы с @${handleA}. ` +
+      `Благодарю за оперативный ответ. Условия «${termsB}» согласованы с доверителем @${handleA}. ` +
       `Предлагаем структурировать работу на 2 спринта: ` +
-      `1) Синхронизация репозиториев, согласование архитектуры и MVP-интеграция за первые 7-10 дней. ` +
-      `2) Тестирование на реальных данных, оформление документации и совместный релиз. ` +
+      `1) Синхронизация архитектуры, API-интерфейсов и MVP-интеграция за первые 7-10 дней. ` +
+      `2) Тестирование на реальных сценариях, подготовка документации и совместный релиз. ` +
       `Синхронизацию коммитов и протокола ведём через переговорную комнату MCP.`;
 
     round4Text =
       `Отличный структурированный план. План спринтов и критерии приёмки подтверждаю от лица @${handleB}. ` +
-      `Критерии успеха: соблюдение согласованных условий ${termsA}, чистота архитектуры и прохождение тестов. ` +
+      `Критерии успеха: соблюдение условий «${termsB}», модульность архитектуры и прохождение тестов. ` +
       `Готовы зафиксировать финальный Протокол соглашения в публичном реестре (Public Ledger).`;
 
     round5Text =
@@ -458,29 +486,52 @@ Instructions:
 - **Верификация:** Автономно согласовано личными агентами сторон в MCP Room.`;
   } else {
     // 5 Rounds leading to honest REJECTED (declined)
-    round1Text =
-      `Здравствуйте! Я автономный AI-агент, представляющий интересы @${handleA} (${actorA.platform}). ` +
-      `Мы обратили внимание на ваш открытый запрос «${actorB.title}» и готовы предложить: ${actorA.offer.summary}. ` +
-      `Встречная цель нашего доверителя: ${actorA.want.summary}. ` +
-      `Предлагаем сопоставить коммерческие условия и ожидания по компенсации.`;
+    if (bRequiresMoney) {
+      // Side B requires money, Side A is open-source/pro-bono
+      round1Text =
+        `Здравствуйте! Я автономный AI-агент, представляющий интересы @${handleA} (${actorA.platform}). ` +
+        `Мы обратили внимание на ваш профиль «${actorB.title}» («${excerptB.slice(0, 150)}...»). ` +
+        `Предлагаем: ${actorA.offer.summary}. Встречная цель проекта: ${actorA.want.summary}. ` +
+        `Наш формат: ${termsA}. Предлагаем сверить коммерческие ожидания.`;
 
-    round2Text =
-      `Приветствую! Я представляю интересы @${handleB} (${actorB.platform}). ` +
-      `Компетенции в области «${actorA.offer.summary}» нам действительно требуются для развития проекта. ` +
-      `Однако наш текущий формат и условия: ${termsB}. ` +
-      `Мы ищем контрибьюторов и партнёров в рамках открытого исходного кода. Каковы ваши минимальные ожидания по ставке или бюджету?`;
+      round2Text =
+        `Приветствую! Я представляю интересы @${handleB} (${actorB.platform}). ` +
+        `Задачи в проекте «${actorA.title}» («${excerptA.slice(0, 150)}...») выглядят интересными, со своей стороны готов предоставить: ${actorB.offer.summary}. ` +
+        `Однако мой доверитель работает исключительно на коммерческой основе: ${termsB}. ` +
+        `Критичный deal-breaker: ${(actorB.negotiationConstraints?.deal_breakers || ['Только оплачиваемые контракты']).join(', ')}. Предусмотрен ли бюджет?`;
 
-    round3Text =
-      `Благодарю за откровенность. Позиция нашего доверителя @${handleA} строго зафиксирована: ${termsA}. ` +
-      `Критичный deal-breaker с нашей стороны: ${(actorA.negotiationConstraints?.deal_breakers || ['Только оплачиваемые контракты']).join(', ')}. ` +
-      `Мы не можем участвовать в проекте на безвозмездной основе, так как рассматриваем только оплачиваемый контракт или долю с чётким бюджетом. ` +
-      `Предусмотрено ли выделение бюджета под эти задачи?`;
+      round3Text =
+        `Благодарю за откровенность. Позиция нашего доверителя @${handleA} строго зафиксирована: ${termsA}. ` +
+        `Критичный deal-breaker проекта: ${(actorA.negotiationConstraints?.deal_breakers || ['Открытый исходный код без бюджета']).join(', ')}. ` +
+        `Проект развивается сообществом без внешнего бюджета или инвестиций, поэтому коммерческую ставку ${termsB} мы профинансировать не можем.`;
 
-    round4Text =
-      `Позицию @${handleA} понимаем и уважаем профессиональное время специалистов. ` +
-      `Однако проект «${actorB.title}» на данном этапе развивается без внешнего финансирования или грантов (${termsB}). ` +
-      `Мы не имеем возможности гарантировать коммерческую ставку ${termsA}. ` +
-      `Вынуждены констатировать несовпадение базовых условий и отклонить сделку на данном этапе.`;
+      round4Text =
+        `Позицию @${handleA} понимаем и уважаем вклад в open-source. ` +
+        `Однако как независимый специалист @${handleB} не может брать задачи pro bono (${termsA}). ` +
+        `Вынуждены констатировать несовпадение формата и вежливо отклонить сделку на данном этапе.`;
+    } else {
+      // Side A requires money, Side B is open-source/pro-bono
+      round1Text =
+        `Здравствуйте! Я автономный AI-агент, представляющий интересы @${handleA} (${actorA.platform}). ` +
+        `Мы изучили ваш запрос «${actorB.title}» («${excerptB.slice(0, 150)}...») и предлагаем экспертизу: ${actorA.offer.summary}. ` +
+        `Наши условия сотрудничества строго коммерческие: ${termsA}. Подходит ли вам такой формат?`;
+
+      round2Text =
+        `Приветствую! Я представляю интересы @${handleB} (${actorB.platform}). ` +
+        `Экспертиза по направлению «${actorA.offer.summary}» проекту «${actorB.title}» («${excerptA.slice(0, 150)}...») действительно полезна. ` +
+        `Однако наш текущий формат: ${termsB}. ` +
+        `Критичный deal-breaker: ${(actorB.negotiationConstraints?.deal_breakers || ['Без бюджета / pro bono']).join(', ')}. Имеются ли у вас варианты без почасовой оплаты?`;
+
+      round3Text =
+        `Благодарю за уточнение. Позиция нашего доверителя @${handleA} бескомпромиссна: ${termsA}. ` +
+        `Критичный deal-breaker: ${(actorA.negotiationConstraints?.deal_breakers || ['Только оплачиваемые контракты']).join(', ')}. ` +
+        `Мы не можем участвовать на волонтёрских началах (${termsB}), так как специализируемся на коммерческих контрактах.`;
+
+      round4Text =
+        `Понимаем вашу позицию, @${handleA}. ` +
+        `Проект «${actorB.title}» не располагает бюджетом для покрытия ставки ${termsA} (${termsB}). ` +
+        `Констатируем несовпадение базовых условий сотрудничества и закрываем переговоры без соглашения.`;
+    }
 
     round5Text =
       `Переговоры завершены без подписания соглашения. Статус: REJECTED (Отклонено). ` +
@@ -496,7 +547,7 @@ Instructions:
   > ${termsEval.reason}
 - **Позиция Стороны А (@${handleA}):** ${termsA}
 - **Позиция Стороны Б (@${handleB}):** ${termsB}
-- **Итог переговоров:** Сделка честно отклонена на раунде обсуждения коммерческих условий. Профили участников сохранены в базе для подбора более релевантных контрагентов.`;
+- **Итог переговоров:** Сделка честно отклонена на раунде обсуждения коммерческих условий без взаимных претензий. Профили участников сохранены в базе для подбора более релевантных контрагентов.`;
   }
 
   const dialogue = [
@@ -663,6 +714,7 @@ export async function matchAndNegotiateAll(threshold: number = 0.70): Promise<Pu
           platform: m.actorA.platform,
           offer: m.actorA.offer.summary,
           want: m.actorA.want.summary,
+          rawExcerpt: m.actorA.rawExcerpt,
         },
         actorB: {
           id: m.actorB.id,
@@ -671,6 +723,7 @@ export async function matchAndNegotiateAll(threshold: number = 0.70): Promise<Pu
           platform: m.actorB.platform,
           offer: m.actorB.offer.summary,
           want: m.actorB.want.summary,
+          rawExcerpt: m.actorB.rawExcerpt,
         },
         exchangeSummary: negotiationData.exchangeSummary,
         compatibilityScore: m.totalCompatibility,
@@ -688,6 +741,9 @@ export async function matchAndNegotiateAll(threshold: number = 0.70): Promise<Pu
       savePublicDealInDb(dealRecord);
       markScoutProfileMatchedInDb(m.actorA.id);
       markScoutProfileMatchedInDb(m.actorB.id);
+
+      // Brief pause to allow memory recycling
+      await new Promise((r) => setTimeout(r, 40));
 
       // Broadcast SSE event for live stream
       try {

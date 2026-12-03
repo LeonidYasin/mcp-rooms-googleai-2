@@ -18,6 +18,9 @@ function cleanHtml(text: string): string {
     .replace(/<\/p>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/&#x27;/g, "'")
+    .replace(/&#x2F;/gi, '/')
+    .replace(/&#x3D;/gi, '=')
+    .replace(/&nbsp;/gi, ' ')
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
@@ -108,13 +111,15 @@ export async function fetchHackerNewsPosts(limit: number = 15): Promise<RawScout
       const whoWantsToBeHired = tData.hits?.find((h: any) => h.title?.includes('Who wants to be hired'));
       const whoIsHiring = tData.hits?.find((h: any) => h.title?.includes('Who is hiring'));
 
-      // 1a. Comments from "Who wants to be hired?" (Specialists offering skills)
+      // 1a. Top-level comments from "Who wants to be hired?" (Specialists offering skills)
       if (whoWantsToBeHired?.objectID) {
-        const seekingWorkUrl = `https://hn.algolia.com/api/v1/search?tags=comment,story_${whoWantsToBeHired.objectID}&query=SEEKING+WORK&hitsPerPage=${Math.min(limit, 10)}`;
+        const storyIdNum = Number(whoWantsToBeHired.objectID);
+        const seekingWorkUrl = `https://hn.algolia.com/api/v1/search?tags=comment,story_${whoWantsToBeHired.objectID}&query=SEEKING+WORK&hitsPerPage=${Math.min(limit * 2, 20)}`;
         const cRes = await fetch(seekingWorkUrl, { headers });
         if (cRes.ok) {
           const cData = await cRes.json() as any;
           for (const hit of cData.hits || []) {
+            if (storyIdNum && hit.parent_id && Number(hit.parent_id) !== storyIdNum) continue;
             const text = cleanHtml(hit.comment_text || '');
             if (!text || text.length < 40) continue;
             const postUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
@@ -138,13 +143,15 @@ export async function fetchHackerNewsPosts(limit: number = 15): Promise<RawScout
         }
       }
 
-      // 1b. Comments from "Who is hiring?" (Founders / Companies hiring developers)
+      // 1b. Top-level comments from "Who is hiring?" (Founders / Companies hiring developers)
       if (whoIsHiring?.objectID) {
-        const hiringUrl = `https://hn.algolia.com/api/v1/search?tags=comment,story_${whoIsHiring.objectID}&hitsPerPage=6`;
+        const storyIdNum = Number(whoIsHiring.objectID);
+        const hiringUrl = `https://hn.algolia.com/api/v1/search?tags=comment,story_${whoIsHiring.objectID}&hitsPerPage=15`;
         const hRes = await fetch(hiringUrl, { headers });
         if (hRes.ok) {
           const hData = await hRes.json() as any;
           for (const hit of hData.hits || []) {
+            if (storyIdNum && hit.parent_id && Number(hit.parent_id) !== storyIdNum) continue;
             const text = cleanHtml(hit.comment_text || '');
             if (!text || text.length < 40) continue;
             const postUrl = `https://news.ycombinator.com/item?id=${hit.objectID}`;
