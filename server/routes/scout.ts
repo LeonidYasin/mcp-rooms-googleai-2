@@ -9,6 +9,7 @@ import {
 import { runAutonomousScoutCycle } from '../scout-worker';
 import { roomEventBus } from '../events';
 import { logger } from '../logger';
+import { rateLimit } from '../http-guard';
 
 export const scoutRouter = Router();
 
@@ -98,7 +99,7 @@ scoutRouter.get('/api/scout/stats', (_req, res) => {
 /**
  * Trigger an on-demand scout & match run
  */
-scoutRouter.post('/api/scout/run', async (req, res) => {
+scoutRouter.post('/api/scout/run', rateLimit('scout', 'RATE_LIMIT_SCOUT_PER_MINUTE', 3), async (req, res) => {
   try {
     const maxItems = Number(req.body?.maxItems) || 25;
     const matchThreshold = Number(req.body?.matchThreshold) || 0.70;
